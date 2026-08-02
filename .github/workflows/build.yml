@@ -65,22 +65,11 @@ jobs:
       - name: Build with Gradle
         run: ./gradlew assembleRelease
 
-      - name: Read Output Metadata
-        id: read_output_metadata
-        if: ${{ github.event_name != 'pull_request' }}
-        uses: juliangruber/read-file-action@v1
-        with:
-          path: ./app/build/outputs/apk/release/output-metadata.json
-          trim: true
-
       - name: Upload Release Package
         if: ${{ github.event_name != 'pull_request' }}
-        env:
-          version_code: ${{ fromJSON(steps.read_output_metadata.outputs.content).elements[0].versionCode }}
-          version_name: ${{ fromJSON(steps.read_output_metadata.outputs.content).elements[0].versionName }}
         uses: actions/upload-artifact@v4
         with:
-          name: "release-${{ env.version_name }}(${{ env.version_code }})"
+          name: release-${{ github.ref_name }}-${{ github.run_number }}
           path: ./app/build/outputs/apk/release
           retention-days: 7
 
@@ -88,7 +77,7 @@ jobs:
         if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v4
         with:
-          name: mapping
+          name: mapping-${{ github.ref_name }}-${{ github.run_number }}
           path: ./app/build/outputs/mapping/release
           retention-days: 7
 
