@@ -14,6 +14,11 @@ plugins {
 val sha: String? = System.getenv("GITHUB_SHA")
 val isCI: String? = System.getenv("CI")
 val isSelfBuild = isCI.isNullOrEmpty() || !isCI.equals("true", ignoreCase = true)
+// 命令行参数优先，便于本机和受控 CI 不落盘地提供签名材料；未传入时仍兼容忽略的属性文件。
+val releaseKeystoreFile = providers.gradleProperty("keystore.file").orNull ?: property.keystore.file
+val releaseKeystorePassword = providers.gradleProperty("keystore.password").orNull ?: property.keystore.password
+val releaseKeyAlias = providers.gradleProperty("keystore.key.alias").orNull ?: property.keystore.key.alias
+val releaseKeyPassword = providers.gradleProperty("keystore.key.password").orNull ?: property.keystore.key.password
 val applicationVersionCode = property.versionCode
 var applicationVersionName = property.versionName
 val isPerVersion = property.isPreRelease
@@ -54,12 +59,13 @@ android {
         compose = true
     }
     signingConfigs {
-        if (property.keystore.file.isNotBlank()) {
+        if (releaseKeystoreFile.isNotBlank()) {
             create("config") {
-                storeFile = file(File(rootDir, property.keystore.file))
-                storePassword = property.keystore.password
-                keyAlias = property.keystore.key.alias
-                keyPassword = property.keystore.key.password
+                val configuredKeystore = File(releaseKeystoreFile)
+                storeFile = if (configuredKeystore.isAbsolute) configuredKeystore else File(rootDir, releaseKeystoreFile)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true

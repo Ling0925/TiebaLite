@@ -24,7 +24,8 @@ jobs:
           cache: gradle
 
       - name: Validate release signing
-        if: ${{ github.ref_type == 'tag' }}
+        # PR 和功能分支不注入发布私钥，避免不受信任的代码读取签名材料。
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/4.0-dev' || github.ref_type == 'tag') }}
         shell: bash
         run: |
           missing=()
@@ -41,7 +42,7 @@ jobs:
 
       - name: Decode Keystore
         id: decode_keystore
-        if: ${{ github.ref_type == 'tag' }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/4.0-dev' || github.ref_type == 'tag') }}
         uses: timheuer/base64-to-file@v1.2
         with:
           fileName: ${{ env.RELEASE_KEYSTORE }}
@@ -49,7 +50,7 @@ jobs:
           encodedString: ${{ env.KEYSTORE_BASE64 }}
 
       - name: Generate keystore.properties
-        if: ${{ github.ref_type == 'tag' }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/4.0-dev' || github.ref_type == 'tag') }}
         run: |
           echo keystore.file="$RELEASE_KEYSTORE" >> keystore.properties
           echo keystore.password="$RELEASE_STORE_PASSWORD" >> keystore.properties
