@@ -252,13 +252,25 @@ private fun ThreadList(
     }
 }
 
+/**
+ * 渲染论坛主题列表，并允许大屏宿主接管主题点击行为。
+ *
+ * 默认仍通过导航打开主题，注入回调后可在同一窗口的详情面板中展示，从而保留列表滚动位置。
+ */
 @OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun ForumThreadListPage(
     forumId: Long,
     forumName: String,
     isGood: Boolean = false,
-    viewModel: ForumThreadListViewModel = if (isGood) pageViewModel<GoodThreadListViewModel>() else pageViewModel<LatestThreadListViewModel>()
+    onThreadClicked: ((ThreadInfo) -> Unit)? = null,
+    onThreadReplyClicked: ((ThreadInfo) -> Unit)? = null,
+    onOriginThreadClicked: ((OriginThreadInfo) -> Unit)? = null,
+    viewModel: ForumThreadListViewModel = if (isGood) {
+        pageViewModel<GoodThreadListViewModel>()
+    } else {
+        pageViewModel<LatestThreadListViewModel>()
+    },
 ) {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
@@ -386,22 +398,26 @@ fun ForumThreadListPage(
                     state = lazyListState,
                     items = threadList,
                     onItemClicked = {
-                        navigator.navigate(
-                            ThreadPageDestination(
-                                it.threadId,
-                                forumId = it.forumId,
-                                threadInfo = it
+                        onThreadClicked?.invoke(it) ?: run {
+                            navigator.navigate(
+                                ThreadPageDestination(
+                                    it.threadId,
+                                    forumId = it.forumId,
+                                    threadInfo = it
+                                )
                             )
-                        )
+                        }
                     },
                     onItemReplyClicked = {
-                        navigator.navigate(
-                            ThreadPageDestination(
-                                it.threadId,
-                                forumId = it.forumId,
-                                scrollToReply = true
+                        onThreadReplyClicked?.invoke(it) ?: run {
+                            navigator.navigate(
+                                ThreadPageDestination(
+                                    it.threadId,
+                                    forumId = it.forumId,
+                                    scrollToReply = true
+                                )
                             )
-                        )
+                        }
                     },
                     onAgree = {
                         viewModel.send(
@@ -417,12 +433,14 @@ fun ForumThreadListPage(
                         navigator.navigate(ForumRuleDetailPageDestination(forumId))
                     },
                     onOriginThreadClicked = {
-                        navigator.navigate(
-                            ThreadPageDestination(
-                                threadId = it.tid.toLong(),
-                                forumId = it.fid,
+                        onOriginThreadClicked?.invoke(it) ?: run {
+                            navigator.navigate(
+                                ThreadPageDestination(
+                                    threadId = it.tid.toLong(),
+                                    forumId = it.fid,
+                                )
                             )
-                        )
+                        }
                     }
                 ) { navigator.navigate(UserProfilePageDestination(it.id)) }
             }

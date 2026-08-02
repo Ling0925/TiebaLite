@@ -63,6 +63,37 @@ fun ForumDetailPage(
     navigator: DestinationsNavigator,
     viewModel: ForumDetailViewModel = pageViewModel(),
 ) {
+    ForumDetailScreen(
+        forumId = forumId,
+        viewModel = viewModel,
+        onNavigateUp = { navigator.navigateUp() },
+    )
+}
+
+/**
+ * 在大屏辅助面板中显示吧务详情。
+ *
+ * 复用与独立页面相同的数据加载和内容渲染，避免两个入口的资料展示逐渐产生差异。
+ */
+@Composable
+internal fun ForumDetailPane(
+    forumId: Long,
+    onClose: () -> Unit,
+    viewModel: ForumDetailViewModel = pageViewModel(key = "adaptive_forum_detail_$forumId"),
+) {
+    ForumDetailScreen(
+        forumId = forumId,
+        viewModel = viewModel,
+        onNavigateUp = onClose,
+    )
+}
+
+@Composable
+private fun ForumDetailScreen(
+    forumId: Long,
+    viewModel: ForumDetailViewModel,
+    onNavigateUp: () -> Unit,
+) {
     LazyLoad(loaded = viewModel.initialized) {
         viewModel.send(ForumDetailUiIntent.Load(forumId))
         viewModel.initialized = true
@@ -108,7 +139,7 @@ fun ForumDetailPage(
                     },
                     navigationIcon = {
                         BackNavigationIcon {
-                            navigator.navigateUp()
+                            onNavigateUp()
                         }
                     }
                 )
