@@ -67,12 +67,14 @@ jobs:
 
       - name: Read Output Metadata
         id: read_output_metadata
+        if: ${{ github.event_name != 'pull_request' }}
         uses: juliangruber/read-file-action@v1
         with:
           path: ./app/build/outputs/apk/release/output-metadata.json
           trim: true
 
       - name: Upload Release Package
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           version_code: ${{ fromJSON(steps.read_output_metadata.outputs.content).elements[0].versionCode }}
           version_name: ${{ fromJSON(steps.read_output_metadata.outputs.content).elements[0].versionName }}
@@ -80,12 +82,15 @@ jobs:
         with:
           name: "release-${{ env.version_name }}(${{ env.version_code }})"
           path: ./app/build/outputs/apk/release
+          retention-days: 7
 
       - name: Upload Mapping
+        if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v4
         with:
           name: mapping
           path: ./app/build/outputs/mapping/release
+          retention-days: 7
 
       - name: Post to channel
         if: contains(github.event.head_commit.message, '[skip post]') == false && github.event_name != 'pull_request'
