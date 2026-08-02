@@ -3,10 +3,12 @@ package com.huanchengfly.tieba.post.ui.adaptive
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
@@ -58,6 +60,23 @@ data class AdaptiveLayoutInfo(
             windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact -> AdaptivePaneMode.Wide
             else -> AdaptivePaneMode.Single
         }
+
+    /**
+     * 判断论坛是否应同时显示列表和详情。
+     *
+     * 书本形态必须使用两个物理屏幕，普通大屏则使用双栏，以避免在手机或窄窗口中压缩正文。
+     */
+    val supportsListDetail: Boolean
+        get() = paneMode == AdaptivePaneMode.Book ||
+            windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded
+
+    /**
+     * 判断当前窗口是否有空间承载辅助面板。
+     *
+     * 将回复、操作或子回复留在同一窗口中，可以减少大屏设备上的全屏跳转。
+     */
+    val supportsSupportingPane: Boolean
+        get() = paneMode != AdaptivePaneMode.Single
 
     /**
      * Keeps text-heavy screens readable on unfolded displays while remaining a no-op on phones.
@@ -193,6 +212,118 @@ fun AdaptiveContentPane(
             }
 
             null -> FullAdaptivePane(maxContentWidth = maxContentWidth, content = content)
+        }
+    }
+}
+
+/**
+ * 根据窗口和折叠姿态排列主内容与辅助内容。
+ *
+ * 垂直分隔折叠时分别使用左右两个物理面板，水平分隔折叠时把阅读内容放在上方、辅助操作放在下方；
+ * 没有真实折痕的大屏则使用稳定的比例分栏。这样能避开铰链，同时保持两个内容区域各自的状态。
+ */
+@Composable
+fun AdaptivePaneScaffold(
+    supportingPaneVisible: Boolean,
+    modifier: Modifier = Modifier,
+    layoutInfo: AdaptiveLayoutInfo = currentAdaptiveLayoutInfo(),
+    verticalMainPaneWeight: Float = 0.42f,
+    horizontalMainPaneWeight: Float = 0.58f,
+    mainContent: @Composable BoxScope.() -> Unit,
+    supportingContent: @Composable BoxScope.() -> Unit,
+) {
+    val density = LocalDensity.current
+    // 限制比例以保证主区和辅助区都保有可操作空间，调用方的异常参数不会压扁任一面板。
+    val verticalPaneWeight = verticalMainPaneWeight.coerceIn(0.2f, 0.8f)
+    val horizontalPaneWeight = horizontalMainPaneWeight.coerceIn(0.2f, 0.8f)
+
+    BoxWithConstraints(modifier = modifier) {
+        if (!supportingPaneVisible || !layoutInfo.supportsSupportingPane) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                mainContent()
+            }
+            return@BoxWithConstraints
+        }
+
+        val foldBounds = layoutInfo.foldBounds
+        if (layoutInfo.isSeparating && foldBounds != null) {
+            when (layoutInfo.foldOrientation) {
+                AdaptiveFoldOrientation.Vertical -> {
+                    val startPaneWidth = with(density) { foldBounds.left.toDp() }
+                        .coerceIn(0.dp, maxWidth)
+                    val endPaneWidth = (maxWidth - with(density) { foldBounds.right.toDp() })
+                        .coerceAtLeast(0.dp)
+
+                    if (startPaneWidth > 0.dp && endPaneWidth > 0.dp) {
+                        Box(
+                            modifier = Modifier
+                                .width(startPaneWidth)
+                                .fillMaxHeight()
+                                .align(Alignment.TopStart),
+                        ) {
+                            mainContent()
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(endPaneWidth)
+                                .fillMaxHeight()
+                                .align(Alignment.TopEnd),
+                        ) {
+                            supportingContent()
+                        }
+                        return@BoxWithConstraints
+                    }
+                }
+
+                AdaptiveFoldOrientation.Horizontal -> {
+                    val topPaneHeight = with(density) { foldBounds.top.toDp() }
+                        .coerceIn(0.dp, maxHeight)
+                    val bottomPaneHeight = (maxHeight - with(density) { foldBounds.bottom.toDp() })
+                        .coerceAtLeast(0.dp)
+
+                    if (topPaneHeight > 0.dp && bottomPaneHeight > 0.dp) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(topPaneHeight)
+                                .align(Alignment.TopCenter),
+                        ) {
+                            mainContent()
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(bottomPaneHeight)
+                                .align(Alignment.BottomCenter),
+                        ) {
+                            supportingContent()
+                        }
+                        return@BoxWithConstraints
+                    }
+                }
+
+                null -> Unit
+            }
+        }
+
+        if (layoutInfo.foldOrientation == AdaptiveFoldOrientation.Horizontal) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(horizontalPaneWeight).fillMaxWidth()) {
+                    mainContent()
+                }
+                Box(modifier = Modifier.weight(1f - horizontalPaneWeight).fillMaxWidth()) {
+                    supportingContent()
+                }
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(verticalPaneWeight).fillMaxHeight()) {
+                    mainContent()
+                }
+                Box(modifier = Modifier.weight(1f - verticalPaneWeight).fillMaxHeight()) {
+                    supportingContent()
+                }
+            }
         }
     }
 }

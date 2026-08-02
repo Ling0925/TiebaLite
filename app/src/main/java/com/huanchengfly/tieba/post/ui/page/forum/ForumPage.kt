@@ -52,6 +52,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,13 +96,17 @@ import com.huanchengfly.tieba.post.getInt
 import com.huanchengfly.tieba.post.models.ForumHistoryExtra
 import com.huanchengfly.tieba.post.models.database.History
 import com.huanchengfly.tieba.post.toastShort
+import com.huanchengfly.tieba.post.ui.adaptive.AdaptivePaneScaffold
+import com.huanchengfly.tieba.post.ui.adaptive.currentAdaptiveLayoutInfo
 import com.huanchengfly.tieba.post.ui.common.theme.compose.ExtendedTheme
 import com.huanchengfly.tieba.post.ui.page.LocalNavigator
 import com.huanchengfly.tieba.post.ui.page.ProvideNavigator
 import com.huanchengfly.tieba.post.ui.page.destinations.ForumDetailPageDestination
 import com.huanchengfly.tieba.post.ui.page.destinations.ForumSearchPostPageDestination
+import com.huanchengfly.tieba.post.ui.page.forum.detail.ForumDetailPane
 import com.huanchengfly.tieba.post.ui.page.forum.threadlist.ForumThreadListPage
 import com.huanchengfly.tieba.post.ui.page.forum.threadlist.ForumThreadListUiEvent
+import com.huanchengfly.tieba.post.ui.page.thread.ThreadContent
 import com.huanchengfly.tieba.post.ui.widgets.compose.Avatar
 import com.huanchengfly.tieba.post.ui.widgets.compose.AvatarPlaceholder
 import com.huanchengfly.tieba.post.ui.widgets.compose.BackNavigationIcon
@@ -447,6 +452,21 @@ fun ForumPage(
         }
     }
 
+    val adaptiveLayoutInfo = currentAdaptiveLayoutInfo()
+    val supportsListDetail = adaptiveLayoutInfo.supportsListDetail
+    var selectedThreadId by rememberSaveable(forumName) { mutableLongStateOf(0L) }
+    var selectedThreadForumId by rememberSaveable(forumName) { mutableLongStateOf(0L) }
+    var selectedThreadScrollToReply by rememberSaveable(forumName) { mutableStateOf(false) }
+    var forumDetailPaneOpen by rememberSaveable(forumName) { mutableStateOf(false) }
+
+    // 仅保存可序列化的主题定位信息，折叠、旋转后可以复用同一个详情 ViewModel 与列表滚动状态。
+    val selectThread: (Long, Long, Boolean) -> Unit = { threadId, selectedForumId, scrollToReply ->
+        selectedThreadId = threadId
+        selectedThreadForumId = selectedForumId
+        selectedThreadScrollToReply = scrollToReply
+        forumDetailPaneOpen = false
+    }
+
     val coroutineScope = rememberCoroutineScope()
 
     val density = LocalDensity.current
@@ -702,12 +722,20 @@ fun ForumPage(
                         }
                     }
 
-                    Box(
+                    AdaptivePaneScaffold(
+                        supportingPaneVisible = supportsListDetail &&
+                            (selectedThreadId != 0L || forumDetailPaneOpen),
                         modifier = Modifier
-                            .padding(contentPadding)
-                            .nestedScroll(headerNestedScrollConnection)
-                    ) {
-                        Column {
+                            .fillMaxSize()
+                            .padding(contentPadding),
+                        layoutInfo = adaptiveLayoutInfo,
+                        mainContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .nestedScroll(headerNestedScrollConnection)
+                            ) {
+                                Column {
                             val containerHeight by remember {
                                 derivedStateOf {
                                     with(density) {
@@ -734,10 +762,15 @@ fun ForumPage(
                                         ForumHeader(
                                             forumInfoImmutableHolder = holder,
                                             onOpenForumInfo = {
-                                                navigator.navigate(
-                                                    ForumDetailPageDestination(
-                                                        forumId = holder.get { this.id })
-                                                )
+                                                if (supportsListDetail) {
+                                                    selectedThreadId = 0L
+                                                    forumDetailPaneOpen = true
+                                                } else {
+                                                    navigator.navigate(
+                                                        ForumDetailPageDestination(
+                                                            forumId = holder.get { this.id })
+                                                    )
+                                                }
                                             },
                                             onBtnClick = {
                                                 val (forum) = holder
@@ -876,11 +909,70 @@ fun ForumPage(
                                         forumId = forumInfo!!.get { id },
                                         forumName = forumInfo!!.get { name },
                                         isGood = it == 1,
+                                        onThreadClicked = if (supportsListDetail) {
+                                            { threadInfo ->
+                                                selectThread(
+                                                    threadInfo.threadId,
+                                                    threadInfo.forumId,
+                                                    false,
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onThreadReplyClicked = if (supportsListDetail) {
+                                            { threadInfo ->
+                                                selectThread(
+                                                    threadInfo.threadId,
+                                                    threadInfo.forumId,
+                                                    true,
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onOriginThreadClicked = if (supportsListDetail) {
+                                            { originThread ->
+                                                selectThread(
+                                                    originThread.tid.toLong(),
+                                                    originThread.fid,
+                                                    false,
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
                                     )
                                 }
                             }
                         }
                     }
+                    },
+                    supportingContent = {
+                        when {
+                            forumDetailPaneOpen && forumInfo != null -> {
+                                ForumDetailPane(
+                                    forumId = forumInfo!!.get { id },
+                                    onClose = { forumDetailPaneOpen = false },
+                                )
+                            }
+
+                            selectedThreadId != 0L -> {
+                                ThreadContent(
+                                    threadId = selectedThreadId,
+                                    forumId = selectedThreadForumId.takeIf { it != 0L },
+                                    navigator = navigator,
+                                    scrollToReply = selectedThreadScrollToReply,
+                                    isAdaptivePane = true,
+                                    onNavigateBack = { selectedThreadId = 0L },
+                                    viewModel = pageViewModel(
+                                        key = "adaptive_forum_${forumName}_thread_$selectedThreadId",
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                )
                 }
             }
         }

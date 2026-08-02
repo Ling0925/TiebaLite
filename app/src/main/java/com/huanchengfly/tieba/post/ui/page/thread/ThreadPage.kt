@@ -27,9 +27,9 @@ import androidx.compose.foundation.layout.requiredHeightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.ButtonDefaults
@@ -72,9 +72,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +119,8 @@ import com.huanchengfly.tieba.post.models.ThreadHistoryInfoBean
 import com.huanchengfly.tieba.post.models.database.History
 import com.huanchengfly.tieba.post.toJson
 import com.huanchengfly.tieba.post.toastShort
+import com.huanchengfly.tieba.post.ui.adaptive.AdaptivePaneScaffold
+import com.huanchengfly.tieba.post.ui.adaptive.currentAdaptiveLayoutInfo
 import com.huanchengfly.tieba.post.ui.common.PbContentRender
 import com.huanchengfly.tieba.post.ui.common.PbContentText
 import com.huanchengfly.tieba.post.ui.common.theme.compose.ExtendedTheme
@@ -133,6 +137,10 @@ import com.huanchengfly.tieba.post.ui.page.destinations.ReplyPageDestination
 import com.huanchengfly.tieba.post.ui.page.destinations.SubPostsSheetPageDestination
 import com.huanchengfly.tieba.post.ui.page.destinations.ThreadPageDestination
 import com.huanchengfly.tieba.post.ui.page.destinations.UserProfilePageDestination
+import com.huanchengfly.tieba.post.ui.page.reply.ReplyPageContent
+import com.huanchengfly.tieba.post.ui.page.reply.ReplyViewModel
+import com.huanchengfly.tieba.post.ui.page.subposts.SubPostsContent
+import com.huanchengfly.tieba.post.ui.page.subposts.SubPostsViewModel
 import com.huanchengfly.tieba.post.ui.widgets.compose.Avatar
 import com.huanchengfly.tieba.post.ui.widgets.compose.BackNavigationIcon
 import com.huanchengfly.tieba.post.ui.widgets.compose.BlockTip
@@ -408,6 +416,18 @@ data class ThreadPageFromStoreExtra(
     val maxFloor: Int,
 ) : ThreadPageExtra
 
+/**
+ * 大屏帖子页当前打开的辅助内容。
+ *
+ * 用枚举代替导航栈条目，可在桌面/折叠形态切换时保持同一篇帖子的阅读和操作状态。
+ */
+private enum class ThreadSupportingPane {
+    None,
+    Menu,
+    Reply,
+    SubPosts,
+}
+
 @Composable
 private fun ThreadLoadMoreIndicator(
     isLoading: Boolean,
@@ -473,6 +493,11 @@ private fun ThreadLoadMoreIndicator(
     }
 }
 
+/**
+ * 帖子详情的独立导航入口。
+ *
+ * 路由只负责解析导航参数并提供独立的 ViewModel；实际内容由 [ThreadContent] 复用，便于大屏把详情放入同一窗口。
+ */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterialApi::class)
 @Destination(
     deepLinks = [
@@ -491,7 +516,44 @@ fun ThreadPage(
     extra: ThreadPageExtra? = null,
     threadInfo: ThreadInfo? = null,
     scrollToReply: Boolean = false,
-    viewModel: ThreadViewModel = pageViewModel(),
+    viewModel: ThreadViewModel = pageViewModel(key = "thread_$threadId"),
+) {
+    ThreadContent(
+        threadId = threadId,
+        navigator = navigator,
+        forumId = forumId,
+        postId = postId,
+        seeLz = seeLz,
+        sortType = sortType,
+        from = from,
+        extra = extra,
+        threadInfo = threadInfo,
+        scrollToReply = scrollToReply,
+        viewModel = viewModel,
+    )
+}
+
+/**
+ * 帖子详情的可复用内容层。
+ *
+ * 让论坛双栏可以保留自己的列表和详情 ViewModel；嵌入式详情不会接管宿主的返回栈，避免折叠状态变化时丢失当前位置。
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterialApi::class)
+@Composable
+internal fun ThreadContent(
+    threadId: Long,
+    navigator: DestinationsNavigator,
+    forumId: Long? = null,
+    postId: Long = 0,
+    seeLz: Boolean = false,
+    sortType: Int = 0,
+    from: String = "",
+    extra: ThreadPageExtra? = null,
+    threadInfo: ThreadInfo? = null,
+    scrollToReply: Boolean = false,
+    isAdaptivePane: Boolean = false,
+    onNavigateBack: () -> Unit = { navigator.navigateUp() },
+    viewModel: ThreadViewModel,
 ) {
     LazyLoad(loaded = viewModel.initialized) {
         viewModel.send(
@@ -644,7 +706,18 @@ fun ThreadPage(
     val curTbs = remember(anti) { anti?.get { tbs } }
     var waitLoadSuccessAndScrollToFirstReply by remember { mutableStateOf(scrollToReply) }
 
-    val lazyListState = rememberLazyListState()
+    val adaptiveLayoutInfo = currentAdaptiveLayoutInfo()
+    val canShowSupportingPane = !isAdaptivePane && adaptiveLayoutInfo.supportsSupportingPane
+    var supportingPane by rememberSaveable(threadId) {
+        mutableStateOf(ThreadSupportingPane.None)
+    }
+    var supportingPostId by rememberSaveable(threadId) { mutableLongStateOf(0L) }
+    var supportingSubPostId by rememberSaveable(threadId) { mutableLongStateOf(0L) }
+
+    // 详情面板临时离开组合树后仍恢复阅读位置，避免折叠/展开造成跳回顶部。
+    val lazyListState = rememberSaveable(threadId, saver = LazyListState.Saver) {
+        LazyListState()
+    }
     val bottomSheetState = rememberModalBottomSheetState(
         initialValue = ModalBottomSheetValue.Hidden,
         skipHalfExpanded = true
@@ -674,12 +747,26 @@ fun ThreadPage(
             bottomSheetState.hide()
         }
     }
+    val closeThreadMenu = {
+        if (canShowSupportingPane) {
+            supportingPane = ThreadSupportingPane.None
+        } else {
+            closeBottomSheet()
+        }
+    }
 
     MyBackHandler(
-        enabled = bottomSheetState.isVisible,
+        enabled = !isAdaptivePane && bottomSheetState.isVisible,
         currentScreen = ThreadPageDestination
     ) {
         closeBottomSheet()
+    }
+    MyBackHandler(
+        enabled = !isAdaptivePane && supportingPane != ThreadSupportingPane.None,
+        currentScreen = ThreadPageDestination
+    ) {
+        // 辅助面板优先关闭，避免用户在大屏中误退出正在阅读的主题。
+        supportingPane = ThreadSupportingPane.None
     }
 
     viewModel.onEvent<ThreadUiEvent.ScrollToFirstReply> {
@@ -736,7 +823,7 @@ fun ThreadPage(
         dialogState = updateCollectMarkDialogState,
         onConfirm = {
             coroutineScope.launch {
-                navigator.navigateUp()
+                onNavigateBack()
                 if (lastVisibilityPostId != 0L) {
                     TiebaApi.getInstance()
                         .addStoreFlow(threadId, lastVisibilityPostId)
@@ -753,20 +840,20 @@ fun ThreadPage(
             }
         },
         onCancel = {
-            navigator.navigateUp()
+            onNavigateBack()
         }
     ) {
         Text(text = stringResource(R.string.message_update_collect_mark, readFloorBeforeBack))
     }
     MyBackHandler(
-        enabled = isCollected && !bottomSheetState.isVisible,
+        enabled = !isAdaptivePane && isCollected && !bottomSheetState.isVisible,
         currentScreen = ThreadPageDestination
     ) {
         readFloorBeforeBack = lastVisibilityPost?.get { floor } ?: 0
         if (readFloorBeforeBack != 0) {
             updateCollectMarkDialogState.show()
         } else {
-            navigator.navigateUp()
+            onNavigateBack()
         }
     }
 
@@ -968,7 +1055,12 @@ fun ThreadPage(
                 )
             },
             onOpenSubPosts = {
-                if (curForumId != null) {
+                if (canShowSupportingPane && curForumId != null) {
+                    // 大屏直接保留当前帖子阅读位置，在辅助面板中展开楼中楼。
+                    supportingPostId = item.get { id }
+                    supportingSubPostId = it
+                    supportingPane = ThreadSupportingPane.SubPosts
+                } else if (curForumId != null) {
                     navigator.navigate(
                         SubPostsSheetPageDestination(
                             forumId = curForumId,
@@ -1077,6 +1169,127 @@ fun ThreadPage(
         }
     }
 
+    /**
+     * 复用操作菜单内容，使其既可在手机底部弹层中出现，也可放入大屏辅助面板。
+     *
+     * 所有完成操作都会关闭当前承载容器，避免两种布局维护两套行为分支。
+     */
+    @Composable
+    fun ThreadMenuContent() {
+        ThreadMenu(
+            isSeeLz = isSeeLz,
+            isCollected = isCollected,
+            isImmersiveMode = isImmersiveMode,
+            isDesc = curSortType == ThreadSortType.SORT_TYPE_DESC,
+            canDelete = { author?.get { id } == user.get { id } },
+            onSeeLzClick = {
+                viewModel.send(
+                    ThreadUiIntent.LoadFirstPage(
+                        threadId,
+                        forumId,
+                        !isSeeLz,
+                        curSortType
+                    )
+                )
+                closeThreadMenu()
+            },
+            onCollectClick = {
+                if (isCollected) {
+                    val fid = forum?.get { id } ?: forumId
+                    val tbs = anti?.get { tbs }
+                    if (fid != null) {
+                        viewModel.send(
+                            ThreadUiIntent.RemoveFavorite(
+                                threadId,
+                                fid,
+                                tbs
+                            )
+                        )
+                    }
+                } else {
+                    val readItem = lastVisibilityPost
+                    if (readItem != null) {
+                        viewModel.send(
+                            ThreadUiIntent.AddFavorite(
+                                threadId,
+                                readItem.get { id },
+                                readItem.get { floor }
+                            )
+                        )
+                    }
+                }
+                closeThreadMenu()
+            },
+            onImmersiveModeClick = {
+                if (!isImmersiveMode && !isSeeLz) {
+                    viewModel.send(
+                        ThreadUiIntent.LoadFirstPage(
+                            threadId,
+                            forumId,
+                            true,
+                            curSortType
+                        )
+                    )
+                }
+                viewModel.send(ThreadUiIntent.ToggleImmersiveMode(!isImmersiveMode))
+                closeThreadMenu()
+            },
+            onDescClick = {
+                viewModel.send(
+                    ThreadUiIntent.LoadFirstPage(
+                        threadId,
+                        forumId,
+                        isSeeLz,
+                        if (curSortType != ThreadSortType.SORT_TYPE_DESC) {
+                            ThreadSortType.SORT_TYPE_DESC
+                        } else {
+                            ThreadSortType.SORT_TYPE_DEFAULT
+                        }
+                    )
+                )
+                closeThreadMenu()
+            },
+            onJumpPageClick = {
+                closeThreadMenu()
+                jumpToPageDialogState.show()
+            },
+            onShareClick = {
+                TiebaUtil.shareText(
+                    context,
+                    "https://tieba.baidu.com/p/$threadId",
+                    threadTitle
+                )
+            },
+            onCopyLinkClick = {
+                TiebaUtil.copyText(
+                    context,
+                    "https://tieba.baidu.com/p/$threadId?see_lz=${isSeeLz.booleanToString()}"
+                )
+            },
+            onReportClick = {
+                val firstPostId =
+                    thread?.get { firstPostId }.takeIf { it != 0L }
+                        ?: firstPost?.get { id }
+                        ?: 0L
+                coroutineScope.launch {
+                    TiebaUtil.reportPost(
+                        context,
+                        navigator,
+                        firstPostId.toString()
+                    )
+                }
+            },
+            onDeleteClick = {
+                deletePost = null
+                confirmDeleteDialogState.show()
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 16.dp)
+                .defaultMinSize(minHeight = 1.dp)
+        )
+    }
+
     ProvideNavigator(navigator = navigator) {
         StateScreen(
             modifier = Modifier.fillMaxSize(),
@@ -1107,7 +1320,8 @@ fun ThreadPage(
                 topBar = {
                     TopBar(
                         forum = forum,
-                        onBack = { navigator.navigateUp() },
+                        onBack = onNavigateBack,
+                        showBack = !isAdaptivePane,
                         onForumClick = {
                             val forumName = forum?.get { name }
                             if (forumName != null) navigator.navigate(
@@ -1122,13 +1336,21 @@ fun ThreadPage(
                     BottomBar(
                         user = user,
                         onClickReply = {
-                            navigator.navigate(
-                                ReplyPageDestination(
-                                    forumId = curForumId ?: 0,
-                                    forumName = forum?.get { name }.orEmpty(),
-                                    threadId = threadId,
+                            if (canShowSupportingPane) {
+                                supportingPane = if (supportingPane == ThreadSupportingPane.Reply) {
+                                    ThreadSupportingPane.None
+                                } else {
+                                    ThreadSupportingPane.Reply
+                                }
+                            } else {
+                                navigator.navigate(
+                                    ReplyPageDestination(
+                                        forumId = curForumId ?: 0,
+                                        forumName = forum?.get { name }.orEmpty(),
+                                        threadId = threadId,
+                                    )
                                 )
-                            )
+                            }
                         },
                         onAgree = {
                             val firstPostId =
@@ -1144,7 +1366,13 @@ fun ThreadPage(
                             )
                         },
                         onClickMore = {
-                            if (bottomSheetState.isVisible) {
+                            if (canShowSupportingPane) {
+                                supportingPane = if (supportingPane == ThreadSupportingPane.Menu) {
+                                    ThreadSupportingPane.None
+                                } else {
+                                    ThreadSupportingPane.Menu
+                                }
+                            } else if (bottomSheetState.isVisible) {
                                 closeBottomSheet()
                             } else {
                                 openBottomSheet()
@@ -1161,129 +1389,29 @@ fun ThreadPage(
                     )
                 },
             ) { paddingValues ->
-                ModalBottomSheetLayout(
-                    sheetState = bottomSheetState,
-                    sheetShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-                    sheetBackgroundColor = ExtendedTheme.colors.windowBackground,
-                    sheetContent = {
-                        ThreadMenu(
-                            isSeeLz = isSeeLz,
-                            isCollected = isCollected,
-                            isImmersiveMode = isImmersiveMode,
-                            isDesc = curSortType == ThreadSortType.SORT_TYPE_DESC,
-                            canDelete = { author?.get { id } == user.get { id } },
-                            onSeeLzClick = {
-                                viewModel.send(
-                                    ThreadUiIntent.LoadFirstPage(
-                                        threadId,
-                                        forumId,
-                                        !isSeeLz,
-                                        curSortType
-                                    )
-                                )
-                                closeBottomSheet()
-                            },
-                            onCollectClick = {
-                                if (isCollected) {
-                                    val fid = forum?.get { id } ?: forumId
-                                    val tbs = anti?.get { tbs }
-                                    if (fid != null) {
-                                        viewModel.send(
-                                            ThreadUiIntent.RemoveFavorite(
-                                                threadId,
-                                                fid,
-                                                tbs
-                                            )
-                                        )
-                                    }
-                                } else {
-                                    val readItem = lastVisibilityPost
-                                    if (readItem != null) {
-                                        viewModel.send(
-                                            ThreadUiIntent.AddFavorite(
-                                                threadId,
-                                                readItem.get { id },
-                                                readItem.get { floor }
-                                            )
-                                        )
-                                    }
-                                }
-                                closeBottomSheet()
-                            },
-                            onImmersiveModeClick = {
-                                if (!isImmersiveMode && !isSeeLz) {
-                                    viewModel.send(
-                                        ThreadUiIntent.LoadFirstPage(
-                                            threadId,
-                                            forumId,
-                                            true,
-                                            curSortType
-                                        )
-                                    )
-                                }
-                                viewModel.send(ThreadUiIntent.ToggleImmersiveMode(!isImmersiveMode))
-                                closeBottomSheet()
-                            },
-                            onDescClick = {
-                                viewModel.send(
-                                    ThreadUiIntent.LoadFirstPage(
-                                        threadId,
-                                        forumId,
-                                        isSeeLz,
-                                        if (curSortType != ThreadSortType.SORT_TYPE_DESC) ThreadSortType.SORT_TYPE_DESC else ThreadSortType.SORT_TYPE_DEFAULT
-                                    )
-                                )
-                                closeBottomSheet()
-                            },
-                            onJumpPageClick = {
-                                closeBottomSheet()
-                                jumpToPageDialogState.show()
-                            },
-                            onShareClick = {
-                                TiebaUtil.shareText(
-                                    context,
-                                    "https://tieba.baidu.com/p/$threadId",
-                                    threadTitle
-                                )
-                            },
-                            onCopyLinkClick = {
-                                TiebaUtil.copyText(
-                                    context,
-                                    "https://tieba.baidu.com/p/$threadId?see_lz=${isSeeLz.booleanToString()}"
-                                )
-                            },
-                            onReportClick = {
-                                val firstPostId =
-                                    thread?.get { firstPostId }.takeIf { it != 0L }
-                                        ?: firstPost?.get { id }
-                                        ?: 0L
-                                coroutineScope.launch {
-                                    TiebaUtil.reportPost(
-                                        context,
-                                        navigator,
-                                        firstPostId.toString()
-                                    )
-                                }
-                            },
-                            onDeleteClick = {
-                                deletePost = null
-                                confirmDeleteDialogState.show()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp)
-                                .defaultMinSize(minHeight = 1.dp)
-                        )
-                    },
-                    scrimColor = Color.Transparent,
+                AdaptivePaneScaffold(
+                    supportingPaneVisible = canShowSupportingPane &&
+                        supportingPane != ThreadSupportingPane.None,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(paddingValues)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .pullRefresh(state = pullRefreshState, enabled = enablePullRefresh)
-                    ) {
+                        .padding(paddingValues),
+                    layoutInfo = adaptiveLayoutInfo,
+                    verticalMainPaneWeight = 0.58f,
+                    mainContent = {
+                        ModalBottomSheetLayout(
+                            sheetState = bottomSheetState,
+                            sheetShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+                            sheetBackgroundColor = ExtendedTheme.colors.windowBackground,
+                            sheetContent = {
+                                ThreadMenuContent()
+                            },
+                            scrimColor = Color.Transparent,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .pullRefresh(state = pullRefreshState, enabled = enablePullRefresh)
+                            ) {
                         LoadMoreLayout(
                             isLoading = isLoadingMore,
                             onLoadMore = {
@@ -1580,15 +1708,57 @@ fun ThreadPage(
                             }
                         }
 
-                        PullRefreshIndicator(
-                            refreshing = isRefreshing,
-                            state = pullRefreshState,
-                            modifier = Modifier.align(Alignment.TopCenter),
-                            backgroundColor = ExtendedTheme.colors.pullRefreshIndicator,
-                            contentColor = ExtendedTheme.colors.primary,
-                        )
-                    }
-                }
+                                PullRefreshIndicator(
+                                    refreshing = isRefreshing,
+                                    state = pullRefreshState,
+                                    modifier = Modifier.align(Alignment.TopCenter),
+                                    backgroundColor = ExtendedTheme.colors.pullRefreshIndicator,
+                                    contentColor = ExtendedTheme.colors.primary,
+                                )
+                            }
+                        }
+                    },
+                    supportingContent = {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = ExtendedTheme.colors.windowBackground,
+                        ) {
+                            when (supportingPane) {
+                                ThreadSupportingPane.Menu -> ThreadMenuContent()
+                                ThreadSupportingPane.Reply -> ReplyPageContent(
+                                    viewModel = pageViewModel<ReplyViewModel>(
+                                        key = "adaptive_reply_$threadId"
+                                    ),
+                                    onBack = { supportingPane = ThreadSupportingPane.None },
+                                    forumId = curForumId ?: 0L,
+                                    forumName = forum?.get { name }.orEmpty(),
+                                    threadId = threadId,
+                                    isDialog = true,
+                                )
+
+                                ThreadSupportingPane.SubPosts -> {
+                                    if (supportingPostId != 0L) {
+                                        SubPostsContent(
+                                            viewModel = pageViewModel<SubPostsViewModel>(
+                                                key = "adaptive_subposts_${threadId}_$supportingPostId"
+                                            ),
+                                            forumId = curForumId ?: 0L,
+                                            threadId = threadId,
+                                            postId = supportingPostId,
+                                            subPostId = supportingSubPostId,
+                                            isSheet = true,
+                                            onNavigateUp = {
+                                                supportingPane = ThreadSupportingPane.None
+                                            },
+                                        )
+                                    }
+                                }
+
+                                ThreadSupportingPane.None -> Unit
+                            }
+                        }
+                    },
+                )
             }
         }
     }
@@ -1599,6 +1769,7 @@ private fun TopBar(
     forum: ImmutableHolder<SimpleForum>?,
     onBack: () -> Unit,
     onForumClick: () -> Unit,
+    showBack: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     TitleCentredToolbar(
@@ -1636,7 +1807,9 @@ private fun TopBar(
             }
         },
         navigationIcon = {
-            BackNavigationIcon(onBack)
+            if (showBack) {
+                BackNavigationIcon(onBack)
+            }
         },
         modifier = modifier
     )
