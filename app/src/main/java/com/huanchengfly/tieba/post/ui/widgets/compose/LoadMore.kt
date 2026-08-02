@@ -239,8 +239,12 @@ private val <T> SwipeableState<T>.LoadPreDownPostUpNestedScrollConnection: Neste
             available: Offset,
             source: NestedScrollSource
         ): Offset {
-            return if (source == NestedScrollSource.Drag) {
-                performDrag(available.toFloat()).toOffset()
+            val delta = available.toFloat()
+            return if (
+                source == NestedScrollSource.Drag &&
+                (delta < 0f || offset.value < maxBound)
+            ) {
+                performDrag(delta).toOffset()
             } else {
                 Offset.Zero
             }
@@ -250,7 +254,7 @@ private val <T> SwipeableState<T>.LoadPreDownPostUpNestedScrollConnection: Neste
             val toFling = Offset(available.x, available.y).toFloat()
             return if (toFling > 0 && offset.value < maxBound) {
                 performFling(velocity = toFling)
-                // since we go to the anchor with tween settling, consume all for the best UX
+                // Since the load-more indicator is settling, consume the remaining fling.
                 available
             } else {
                 Velocity.Zero
@@ -258,6 +262,10 @@ private val <T> SwipeableState<T>.LoadPreDownPostUpNestedScrollConnection: Neste
         }
 
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            if (offset.value >= maxBound) {
+                return Velocity.Zero
+            }
+
             performFling(velocity = Offset(available.x, available.y).toFloat())
             return available
         }
