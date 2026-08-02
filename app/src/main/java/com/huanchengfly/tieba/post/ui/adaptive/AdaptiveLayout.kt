@@ -129,16 +129,15 @@ fun AdaptiveContentPane(
 
     BoxWithConstraints(modifier = modifier) {
         val foldBounds = layoutInfo.foldBounds
-        val shouldSeparate = layoutInfo.isSeparating && foldBounds != null
 
-        if (!shouldSeparate) {
+        if (!layoutInfo.isSeparating || foldBounds == null) {
             FullAdaptivePane(maxContentWidth = maxContentWidth, content = content)
             return@BoxWithConstraints
         }
 
         when (layoutInfo.foldOrientation) {
             AdaptiveFoldOrientation.Vertical -> {
-                val foldStart = with(density) { foldBounds!!.left.toDp() }.coerceIn(0.dp, maxWidth)
+                val foldStart = with(density) { foldBounds.left.toDp() }.coerceIn(0.dp, maxWidth)
                 val foldEnd = with(density) { foldBounds.right.toDp() }.coerceIn(0.dp, maxWidth)
                 val startPaneWidth = foldStart
                 val endPaneWidth = (maxWidth - foldEnd).coerceAtLeast(0.dp)
@@ -166,7 +165,7 @@ fun AdaptiveContentPane(
             }
 
             AdaptiveFoldOrientation.Horizontal -> {
-                val foldStart = with(density) { foldBounds!!.top.toDp() }.coerceIn(0.dp, maxHeight)
+                val foldStart = with(density) { foldBounds.top.toDp() }.coerceIn(0.dp, maxHeight)
                 val foldEnd = with(density) { foldBounds.bottom.toDp() }.coerceIn(0.dp, maxHeight)
                 val topPaneHeight = foldStart
                 val bottomPaneHeight = (maxHeight - foldEnd).coerceAtLeast(0.dp)
