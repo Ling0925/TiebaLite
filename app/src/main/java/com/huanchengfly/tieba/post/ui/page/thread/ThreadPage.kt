@@ -119,6 +119,7 @@ import com.huanchengfly.tieba.post.models.ThreadHistoryInfoBean
 import com.huanchengfly.tieba.post.models.database.History
 import com.huanchengfly.tieba.post.toJson
 import com.huanchengfly.tieba.post.toastShort
+import com.huanchengfly.tieba.post.ui.adaptive.AdaptiveContentPane
 import com.huanchengfly.tieba.post.ui.adaptive.AdaptivePaneScaffold
 import com.huanchengfly.tieba.post.ui.adaptive.currentAdaptiveLayoutInfo
 import com.huanchengfly.tieba.post.ui.common.PbContentRender
@@ -713,6 +714,11 @@ internal fun ThreadContent(
     }
     var supportingPostId by rememberSaveable(threadId) { mutableLongStateOf(0L) }
     var supportingSubPostId by rememberSaveable(threadId) { mutableLongStateOf(0L) }
+
+    // 直接进入帖子页时，让整套阅读界面落在一块物理屏幕；打开回复或菜单后则由双栏容器使用另一块屏幕。
+    val shouldConfineThreadToFoldPane = !isAdaptivePane &&
+        adaptiveLayoutInfo.isSeparating &&
+        supportingPane == ThreadSupportingPane.None
 
     // 详情面板临时离开组合树后仍恢复阅读位置，避免折叠/展开造成跳回顶部。
     val lazyListState = rememberSaveable(threadId, saver = LazyListState.Saver) {
@@ -1315,7 +1321,8 @@ internal fun ThreadContent(
                 )
             }
         ) {
-            MyScaffold(
+            val threadScaffold: @Composable () -> Unit = {
+                MyScaffold(
                 scaffoldState = scaffoldState,
                 topBar = {
                     TopBar(
@@ -1455,7 +1462,9 @@ internal fun ThreadContent(
                         ) {
                             MyLazyColumn(
                                 state = lazyListState,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth(),
+                                // 帖子页或论坛双栏已完成折痕分区，列表不再重复按全局折痕计算宽度。
+                                adaptToWindow = !isAdaptivePane && !adaptiveLayoutInfo.isSeparating,
                             ) {
                                 item(key = "FirstPost") {
                                     if (firstPost != null) {
@@ -1759,6 +1768,19 @@ internal fun ThreadContent(
                         }
                     },
                 )
+            }
+            }
+
+            if (shouldConfineThreadToFoldPane) {
+                AdaptiveContentPane(
+                    maxContentWidth = adaptiveLayoutInfo.readingContentMaxWidth,
+                    modifier = Modifier.fillMaxSize(),
+                    layoutInfo = adaptiveLayoutInfo,
+                ) {
+                    threadScaffold()
+                }
+            } else {
+                threadScaffold()
             }
         }
     }

@@ -64,11 +64,11 @@ data class AdaptiveLayoutInfo(
     /**
      * 判断论坛是否应同时显示列表和详情。
      *
-     * 书本形态必须使用两个物理屏幕，普通大屏则使用双栏，以避免在手机或窄窗口中压缩正文。
+     * 折叠屏内屏常被归类为中等宽度，若仅在 Expanded 时启用会退回全屏详情；
+     * 因此只要不是紧凑窗口，就保留列表并把帖子放进另一块面板，手机仍维持原有导航体验。
      */
     val supportsListDetail: Boolean
-        get() = paneMode == AdaptivePaneMode.Book ||
-            windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded
+        get() = paneMode != AdaptivePaneMode.Single
 
     /**
      * 判断当前窗口是否有空间承载辅助面板。

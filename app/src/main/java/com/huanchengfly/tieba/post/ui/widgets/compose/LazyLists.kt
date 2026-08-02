@@ -24,6 +24,12 @@ import com.huanchengfly.tieba.post.arch.onGlobalEvent
 import com.huanchengfly.tieba.post.ui.adaptive.AdaptiveContentPane
 import com.huanchengfly.tieba.post.ui.adaptive.currentAdaptiveLayoutInfo
 
+/**
+ * 通用纵向惰性列表。
+ *
+ * 直接作为页面主体时由 [adaptToWindow] 按折痕收敛到单个物理面板；父级已经完成分栏时关闭它，
+ * 避免同一组全局折痕坐标被应用两次而把列表再次压窄。
+ */
 @Composable
 fun MyLazyColumn(
     modifier: Modifier = Modifier,
@@ -36,21 +42,35 @@ fun MyLazyColumn(
     flingBehavior: FlingBehavior = ScrollableDefaults.flingBehavior(),
     userScrollEnabled: Boolean = true,
     maxContentWidth: Dp? = null,
+    adaptToWindow: Boolean = true,
     content: LazyListScope.() -> Unit,
 ) {
     onGlobalEvent<GlobalEvent.ScrollToTop> {
         state.animateScrollToItem(0)
     }
 
-    val adaptiveLayoutInfo = currentAdaptiveLayoutInfo()
-
-    AdaptiveContentPane(
-        maxContentWidth = maxContentWidth ?: adaptiveLayoutInfo.readingContentMaxWidth,
-        modifier = modifier,
-        layoutInfo = adaptiveLayoutInfo,
-    ) {
+    if (adaptToWindow) {
+        val adaptiveLayoutInfo = currentAdaptiveLayoutInfo()
+        AdaptiveContentPane(
+            maxContentWidth = maxContentWidth ?: adaptiveLayoutInfo.readingContentMaxWidth,
+            modifier = modifier,
+            layoutInfo = adaptiveLayoutInfo,
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = state,
+                contentPadding = contentPadding,
+                reverseLayout = reverseLayout,
+                verticalArrangement = verticalArrangement,
+                horizontalAlignment = horizontalAlignment,
+                flingBehavior = flingBehavior,
+                userScrollEnabled = userScrollEnabled,
+                content = content
+            )
+        }
+    } else {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = modifier,
             state = state,
             contentPadding = contentPadding,
             reverseLayout = reverseLayout,

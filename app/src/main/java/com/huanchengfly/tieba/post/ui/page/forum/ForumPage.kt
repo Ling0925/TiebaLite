@@ -729,6 +729,8 @@ fun ForumPage(
                             .fillMaxSize()
                             .padding(contentPadding),
                         layoutInfo = adaptiveLayoutInfo,
+                        // 普通大屏没有物理铰链时也保持左右等宽，帖子阅读不会再次铺满整个窗口。
+                        verticalMainPaneWeight = 0.5f,
                         mainContent = {
                             Box(
                                 modifier = Modifier
