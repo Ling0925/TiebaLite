@@ -158,8 +158,9 @@ fun AdaptiveContentPane(
                             modifier = Modifier
                                 .widthIn(max = maxContentWidth)
                                 .fillMaxSize(),
-                            content = content,
-                        )
+                        ) {
+                            content()
+                        }
                     }
                 }
             }
@@ -185,8 +186,9 @@ fun AdaptiveContentPane(
                             modifier = Modifier
                                 .widthIn(max = maxContentWidth)
                                 .fillMaxSize(),
-                            content = content,
-                        )
+                        ) {
+                            content()
+                        }
                     }
                 }
             }
@@ -209,8 +211,9 @@ private fun BoxScope.FullAdaptivePane(
             modifier = Modifier
                 .widthIn(max = maxContentWidth)
                 .fillMaxSize(),
-            content = content,
-        )
+        ) {
+            content()
+        }
     }
 }
 
