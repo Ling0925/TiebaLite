@@ -39,6 +39,17 @@ enum class AdaptiveFoldOrientation {
     Horizontal,
 }
 
+/**
+ * 折叠屏双面板中内容的固定位置。
+ *
+ * Start 对应左侧或上方，End 对应右侧或下方。页面需要自行声明语义位置，
+ * 这样详情内容不会因为两块物理屏幕尺寸略有差异而在姿态切换后跳到另一边。
+ */
+enum class AdaptivePanePlacement {
+    Start,
+    End,
+}
+
 enum class AdaptivePaneMode {
     Single,
     Wide,
@@ -64,19 +75,22 @@ data class AdaptiveLayoutInfo(
     /**
      * 判断论坛是否应同时显示列表和详情。
      *
-     * 折叠屏内屏常被归类为中等宽度，若仅在 Expanded 时启用会退回全屏详情；
-     * 因此只要不是紧凑窗口，就保留列表并把帖子放进另一块面板，手机仍维持原有导航体验。
+     * 只有书本形态具备天然的左右语义；普通大屏则在足够宽时启用。中等宽窗口和
+     * 横向折叠维持单页，避免把论坛列表和帖子详情硬压进不适合阅读的区域。
      */
     val supportsListDetail: Boolean
-        get() = paneMode != AdaptivePaneMode.Single
+        get() = paneMode == AdaptivePaneMode.Book ||
+            windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded
 
     /**
      * 判断当前窗口是否有空间承载辅助面板。
      *
-     * 将回复、操作或子回复留在同一窗口中，可以减少大屏设备上的全屏跳转。
+     * 与列表详情采用同一阈值，让回复、操作或子回复只在可稳定分栏的窗口中出现，
+     * 避免在中等宽或横向折叠状态下挤压正文。
      */
     val supportsSupportingPane: Boolean
-        get() = paneMode != AdaptivePaneMode.Single
+        get() = paneMode == AdaptivePaneMode.Book ||
+            windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded
 
     /**
      * Keeps text-heavy screens readable on unfolded displays while remaining a no-op on phones.
@@ -89,16 +103,6 @@ data class AdaptiveLayoutInfo(
             else -> 840.dp
         }
 
-    /**
-     * Forum feeds can be slightly wider than article-style reading content.
-     */
-    val feedContentMaxWidth: Dp
-        get() = when (windowSizeClass.widthSizeClass) {
-            WindowWidthSizeClass.Compact -> 600.dp
-            WindowWidthSizeClass.Medium -> 800.dp
-            WindowWidthSizeClass.Expanded -> 960.dp
-            else -> 960.dp
-        }
 }
 
 @Composable
@@ -134,12 +138,15 @@ fun currentAdaptiveLayoutInfo(): AdaptiveLayoutInfo {
 }
 
 /**
- * Centers content on wide windows and keeps it entirely inside one logical pane when a separating
- * fold or hinge is present. Compact windows retain the same full-width behavior as before.
+ * 将单一阅读页面置于指定的物理面板，并在普通大屏上限制正文宽度。
+ *
+ * [panePlacement] 由页面声明内容的语义位置，而不是按两边尺寸临时选择；这样从论坛进入
+ * 的详情和直接打开的帖子都能稳定地出现在同一侧，并始终避开铰链。
  */
 @Composable
 fun AdaptiveContentPane(
     maxContentWidth: Dp,
+    panePlacement: AdaptivePanePlacement,
     modifier: Modifier = Modifier,
     layoutInfo: AdaptiveLayoutInfo = currentAdaptiveLayoutInfo(),
     content: @Composable BoxScope.() -> Unit,
@@ -164,7 +171,11 @@ fun AdaptiveContentPane(
                 if (startPaneWidth <= 0.dp && endPaneWidth <= 0.dp) {
                     FullAdaptivePane(maxContentWidth = maxContentWidth, content = content)
                 } else {
-                    val useStartPane = startPaneWidth >= endPaneWidth
+                    val useStartPane = when {
+                        startPaneWidth <= 0.dp -> false
+                        endPaneWidth <= 0.dp -> true
+                        else -> panePlacement == AdaptivePanePlacement.Start
+                    }
                     Box(
                         modifier = Modifier
                             .width(if (useStartPane) startPaneWidth else endPaneWidth)
@@ -192,7 +203,11 @@ fun AdaptiveContentPane(
                 if (topPaneHeight <= 0.dp && bottomPaneHeight <= 0.dp) {
                     FullAdaptivePane(maxContentWidth = maxContentWidth, content = content)
                 } else {
-                    val useTopPane = topPaneHeight >= bottomPaneHeight
+                    val useTopPane = when {
+                        topPaneHeight <= 0.dp -> false
+                        bottomPaneHeight <= 0.dp -> true
+                        else -> panePlacement == AdaptivePanePlacement.Start
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -219,8 +234,9 @@ fun AdaptiveContentPane(
 /**
  * 根据窗口和折叠姿态排列主内容与辅助内容。
  *
- * 垂直分隔折叠时分别使用左右两个物理面板，水平分隔折叠时把阅读内容放在上方、辅助操作放在下方；
- * 没有真实折痕的大屏则使用稳定的比例分栏。这样能避开铰链，同时保持两个内容区域各自的状态。
+ * 垂直分隔折叠时分别使用左右两个物理面板，水平分隔折叠时使用上下两个面板；
+ * [mainPanePlacement] 让调用方定义主内容所在的一侧。没有真实折痕的大屏仍使用稳定比例，
+ * 从而避开铰链并保持两个内容区域各自的状态。
  */
 @Composable
 fun AdaptivePaneScaffold(
@@ -229,6 +245,7 @@ fun AdaptivePaneScaffold(
     layoutInfo: AdaptiveLayoutInfo = currentAdaptiveLayoutInfo(),
     verticalMainPaneWeight: Float = 0.42f,
     horizontalMainPaneWeight: Float = 0.58f,
+    mainPanePlacement: AdaptivePanePlacement = AdaptivePanePlacement.Start,
     mainContent: @Composable BoxScope.() -> Unit,
     supportingContent: @Composable BoxScope.() -> Unit,
 ) {
@@ -236,6 +253,7 @@ fun AdaptivePaneScaffold(
     // 限制比例以保证主区和辅助区都保有可操作空间，调用方的异常参数不会压扁任一面板。
     val verticalPaneWeight = verticalMainPaneWeight.coerceIn(0.2f, 0.8f)
     val horizontalPaneWeight = horizontalMainPaneWeight.coerceIn(0.2f, 0.8f)
+    val mainUsesStartPane = mainPanePlacement == AdaptivePanePlacement.Start
 
     BoxWithConstraints(modifier = modifier) {
         if (!supportingPaneVisible || !layoutInfo.supportsSupportingPane) {
@@ -261,7 +279,7 @@ fun AdaptivePaneScaffold(
                                 .fillMaxHeight()
                                 .align(Alignment.TopStart),
                         ) {
-                            mainContent()
+                            if (mainUsesStartPane) mainContent() else supportingContent()
                         }
                         Box(
                             modifier = Modifier
@@ -269,7 +287,7 @@ fun AdaptivePaneScaffold(
                                 .fillMaxHeight()
                                 .align(Alignment.TopEnd),
                         ) {
-                            supportingContent()
+                            if (mainUsesStartPane) supportingContent() else mainContent()
                         }
                         return@BoxWithConstraints
                     }
@@ -288,7 +306,7 @@ fun AdaptivePaneScaffold(
                                 .height(topPaneHeight)
                                 .align(Alignment.TopCenter),
                         ) {
-                            mainContent()
+                            if (mainUsesStartPane) mainContent() else supportingContent()
                         }
                         Box(
                             modifier = Modifier
@@ -296,7 +314,7 @@ fun AdaptivePaneScaffold(
                                 .height(bottomPaneHeight)
                                 .align(Alignment.BottomCenter),
                         ) {
-                            supportingContent()
+                            if (mainUsesStartPane) supportingContent() else mainContent()
                         }
                         return@BoxWithConstraints
                     }
@@ -308,20 +326,38 @@ fun AdaptivePaneScaffold(
 
         if (layoutInfo.foldOrientation == AdaptiveFoldOrientation.Horizontal) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.weight(horizontalPaneWeight).fillMaxWidth()) {
-                    mainContent()
-                }
-                Box(modifier = Modifier.weight(1f - horizontalPaneWeight).fillMaxWidth()) {
-                    supportingContent()
+                if (mainUsesStartPane) {
+                    Box(modifier = Modifier.weight(horizontalPaneWeight).fillMaxWidth()) {
+                        mainContent()
+                    }
+                    Box(modifier = Modifier.weight(1f - horizontalPaneWeight).fillMaxWidth()) {
+                        supportingContent()
+                    }
+                } else {
+                    Box(modifier = Modifier.weight(1f - horizontalPaneWeight).fillMaxWidth()) {
+                        supportingContent()
+                    }
+                    Box(modifier = Modifier.weight(horizontalPaneWeight).fillMaxWidth()) {
+                        mainContent()
+                    }
                 }
             }
         } else {
             Row(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.weight(verticalPaneWeight).fillMaxHeight()) {
-                    mainContent()
-                }
-                Box(modifier = Modifier.weight(1f - verticalPaneWeight).fillMaxHeight()) {
-                    supportingContent()
+                if (mainUsesStartPane) {
+                    Box(modifier = Modifier.weight(verticalPaneWeight).fillMaxHeight()) {
+                        mainContent()
+                    }
+                    Box(modifier = Modifier.weight(1f - verticalPaneWeight).fillMaxHeight()) {
+                        supportingContent()
+                    }
+                } else {
+                    Box(modifier = Modifier.weight(1f - verticalPaneWeight).fillMaxHeight()) {
+                        supportingContent()
+                    }
+                    Box(modifier = Modifier.weight(verticalPaneWeight).fillMaxHeight()) {
+                        mainContent()
+                    }
                 }
             }
         }

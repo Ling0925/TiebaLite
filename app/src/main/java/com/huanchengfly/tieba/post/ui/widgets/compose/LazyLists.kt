@@ -4,7 +4,6 @@ import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -17,18 +16,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.huanchengfly.tieba.post.arch.GlobalEvent
 import com.huanchengfly.tieba.post.arch.onGlobalEvent
-import com.huanchengfly.tieba.post.ui.adaptive.AdaptiveContentPane
-import com.huanchengfly.tieba.post.ui.adaptive.currentAdaptiveLayoutInfo
 
 /**
  * 通用纵向惰性列表。
  *
- * 直接作为页面主体时由 [adaptToWindow] 按折痕收敛到单个物理面板；父级已经完成分栏时关闭它，
- * 避免同一组全局折痕坐标被应用两次而把列表再次压窄。
+ * 列表只负责滚动和状态，不推断折叠屏布局；由页面宿主决定是否分栏，避免全局折痕坐标
+ * 在嵌套内容中重复生效，导致普通列表被意外挤到某一半屏。
  */
 @Composable
 fun MyLazyColumn(
@@ -41,46 +37,23 @@ fun MyLazyColumn(
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
     flingBehavior: FlingBehavior = ScrollableDefaults.flingBehavior(),
     userScrollEnabled: Boolean = true,
-    maxContentWidth: Dp? = null,
-    adaptToWindow: Boolean = true,
     content: LazyListScope.() -> Unit,
 ) {
     onGlobalEvent<GlobalEvent.ScrollToTop> {
         state.animateScrollToItem(0)
     }
 
-    if (adaptToWindow) {
-        val adaptiveLayoutInfo = currentAdaptiveLayoutInfo()
-        AdaptiveContentPane(
-            maxContentWidth = maxContentWidth ?: adaptiveLayoutInfo.readingContentMaxWidth,
-            modifier = modifier,
-            layoutInfo = adaptiveLayoutInfo,
-        ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                state = state,
-                contentPadding = contentPadding,
-                reverseLayout = reverseLayout,
-                verticalArrangement = verticalArrangement,
-                horizontalAlignment = horizontalAlignment,
-                flingBehavior = flingBehavior,
-                userScrollEnabled = userScrollEnabled,
-                content = content
-            )
-        }
-    } else {
-        LazyColumn(
-            modifier = modifier,
-            state = state,
-            contentPadding = contentPadding,
-            reverseLayout = reverseLayout,
-            verticalArrangement = verticalArrangement,
-            horizontalAlignment = horizontalAlignment,
-            flingBehavior = flingBehavior,
-            userScrollEnabled = userScrollEnabled,
-            content = content
-        )
-    }
+    LazyColumn(
+        modifier = modifier,
+        state = state,
+        contentPadding = contentPadding,
+        reverseLayout = reverseLayout,
+        verticalArrangement = verticalArrangement,
+        horizontalAlignment = horizontalAlignment,
+        flingBehavior = flingBehavior,
+        userScrollEnabled = userScrollEnabled,
+        content = content
+    )
 }
 
 @Composable
