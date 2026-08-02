@@ -5,6 +5,12 @@ on: [ push, pull_request ]
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_KEYSTORE: ${{ vars.RELEASE_KEYSTORE }}
+      RELEASE_KEY_ALIAS: ${{ vars.RELEASE_KEY_ALIAS }}
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASESTOREPASSWORD }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASEKEYPASSWORD }}
 
     steps:
       - name: Checkout
@@ -17,24 +23,38 @@ jobs:
           distribution: "zulu"
           cache: gradle
 
+      - name: Validate release signing
+        if: ${{ github.ref_type == 'tag' }}
+        shell: bash
+        run: |
+          missing=()
+          [ -z "$RELEASE_KEYSTORE" ] && missing+=("RELEASE_KEYSTORE variable")
+          [ -z "$RELEASE_KEY_ALIAS" ] && missing+=("RELEASE_KEY_ALIAS variable")
+          [ -z "$KEYSTORE_BASE64" ] && missing+=("KEYSTORE secret")
+          [ -z "$RELEASE_STORE_PASSWORD" ] && missing+=("RELEASESTOREPASSWORD secret")
+          [ -z "$RELEASE_KEY_PASSWORD" ] && missing+=("RELEASEKEYPASSWORD secret")
+
+          if [ ${#missing[@]} -gt 0 ]; then
+            printf '::error::Missing release signing configuration: %s\n' "$(IFS=', '; echo "${missing[*]}")"
+            exit 1
+          fi
+
       - name: Decode Keystore
         id: decode_keystore
-        if: ${{ github.event_name != 'pull_request' || github.ref_type == 'tag' }}
+        if: ${{ github.ref_type == 'tag' }}
         uses: timheuer/base64-to-file@v1.2
         with:
-          fileName: ${{ vars.RELEASE_KEYSTORE }}
+          fileName: ${{ env.RELEASE_KEYSTORE }}
           fileDir: ${{ github.workspace }}
-          encodedString: ${{ secrets.KEYSTORE }}
+          encodedString: ${{ env.KEYSTORE_BASE64 }}
 
       - name: Generate keystore.properties
-        if: ${{ github.event_name != 'pull_request' || github.ref_type == 'tag' }}
+        if: ${{ github.ref_type == 'tag' }}
         run: |
-          if [ -n "${{ secrets.RELEASEKEYPASSWORD }}" ]; then
-            echo keystore.file="${{ vars.RELEASE_KEYSTORE }}" >> keystore.properties
-            echo keystore.password="${{ secrets.RELEASESTOREPASSWORD }}" >> keystore.properties
-            echo keystore.key.alias="${{ vars.RELEASE_KEY_ALIAS }}" >> keystore.properties
-            echo keystore.key.password="${{ secrets.RELEASEKEYPASSWORD }}" >> keystore.properties
-          fi
+          echo keystore.file="$RELEASE_KEYSTORE" >> keystore.properties
+          echo keystore.password="$RELEASE_STORE_PASSWORD" >> keystore.properties
+          echo keystore.key.alias="$RELEASE_KEY_ALIAS" >> keystore.properties
+          echo keystore.key.password="$RELEASE_KEY_PASSWORD" >> keystore.properties
 
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v3
